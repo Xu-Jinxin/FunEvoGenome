@@ -1,6 +1,6 @@
 # FunEvoGenome
 
-PhyloMine is a comprehensive comparative genomics and evolutionary biology workflow for ≤1000 MAGs or pure-culture genomes. It is specifically designed for deeply diverse datasets spanning classes, orders, and families, integrating a complete suite of quality control and dereplication, phylogenetic tree construction, and functional annotation to specialized functional mining (e.g., BGCs, CAZymes, defense systems) and HGT/DTL detection.
+FunEvoGenome is a comprehensive comparative genomics and evolutionary biology workflow for ≤1000 MAGs or pure-culture genomes. It is specifically designed for deeply diverse datasets spanning classes, orders, and families, integrating a complete suite of quality control and dereplication, phylogenetic tree construction, and functional annotation to specialized functional mining (e.g., BGCs, CAZymes, defense systems) and HGT/DTL detection.
 
 本流程基于 **Nextflow (DSL2)** 与 **Singularity** 容器化，覆盖从基因组质控、去冗余、物种树构建，到直系同源基因（OG）鉴定、功能注释、次级代谢基因簇挖掘、防御系统/CRISPR/HGT 检测，以及基因树与物种树 reconciliation 的完整分析链路。
 
