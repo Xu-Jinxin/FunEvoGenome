@@ -2,7 +2,7 @@ process GENOMESPOT {
     tag "genomespot"
     label "genomespot"
 
-    publishDir "${params.outdir}/PhyloFunctionLens/", mode: 'symlink'
+    publishDir "${params.outdir}/FunEvoGenome/", mode: 'symlink'
 
     input:
     tuple val(id), path(genome), path(faa), path(gff), path(gene)

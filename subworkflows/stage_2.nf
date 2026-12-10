@@ -2,45 +2,13 @@
 
 nextflow.enable.dsl = 2
 
-include { PYRODIGAL } from '../modules/pyrodigal'
-include { ORTHOFINDER } from '../modules/orthofinder'
-include { OG_PROCESS } from '../modules/orthofinder'
+include { GENOMESPOT } from '../modules/genomespot'
 
 workflow stage_2 {
     take:
-    rep_genomes
-    species_root_tree
+    genome_assets_ch
 
     main:
-    rep_genome_ch = rep_genomes
-        .flatten()
-        .map { genome -> tuple(genome.baseName, genome) }
-
-    PYRODIGAL(rep_genome_ch)
-
-    protein_ch = PYRODIGAL.out.protein_file
-        .map { faa -> tuple(faa.name.replaceFirst(/\.faa$/, ''), faa) }
-    gff_ch = PYRODIGAL.out.gff_file
-        .map { gff -> tuple(gff.name.replaceFirst(/\.gff$/, ''), gff) }
-    gene_ch = PYRODIGAL.out.gene_file
-        .map { gene -> tuple(gene.name.replaceFirst(/\.genes\.fa$/, ''), gene) }
-
-    assets_ch = rep_genome_ch
-        .join(protein_ch)
-        .join(gff_ch)
-        .join(gene_ch)
-    
-    ORTHOFINDER(PYRODIGAL.out.protein_file.collect(), species_root_tree)
-    
-    OG_PROCESS(ORTHOFINDER.out.og_dir, ORTHOFINDER.out.gene_trees)
-
-    filtered_og_ch = OG_PROCESS.out.filtered_OG
-        .flatten()
-        .map { OG -> tuple(OG.baseName, OG) }
-    
-    emit:
-    assets_ch = assets_ch
-    clean_OG = OG_PROCESS.out.clean_OG
-    filtered_og_ch = filtered_og_ch
+    GENOMESPOT(genome_assets_ch)
 
 }

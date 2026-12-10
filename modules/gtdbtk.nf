@@ -2,13 +2,14 @@ process GTDBTK {
     tag "gtdbtk"
     label "gtdbtk"
 
-    publishDir "${params.outdir}/PhyloFunctionLens/", mode: 'symlink'
+    publishDir "${params.outdir}/FunEvoGenome/", mode: 'symlink'
 
     input:
     path 'input_genomes/*'
 
     output:
     path "gtdbtk", emit: gtdbtk_dir
+    path "gtdbtk/gtdbtk.*.summary.tsv", emit:summary_tsv
     path "gtdbtk/align/gtdbtk.*.user_msa.fasta.gz", emit: user_msa
 
     script:

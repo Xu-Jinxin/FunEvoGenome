@@ -45,10 +45,10 @@ workflow {
         genomes_ch = params.input ? Channel.fromPath(params.input) : Channel.empty()
 
         stage_1(genomes_ch)
-        stage_2(stage_1.out.rep_genomes, stage_1.out.species_root_tree)
-        stage_3(stage_2.out.clean_OG)
-        stage_4(stage_2.out.assets_ch)
-        stage_5(stage_2.out.filtered_og_ch, 
+        stage_2(stage_1.out.assets_ch)
+        stage_3(stage_1.out.assets_ch)
+        stage_4(stage_1.out.clean_OG)
+        stage_5(stage_1.out.filtered_og_ch, 
                 stage_1.out.species_root_tree, 
                 stage_1.out.gtdb_rep_genomes_list, 
                 stage_1.out.checkm2_report)
@@ -71,21 +71,9 @@ workflow {
 workflow stage_1_only {
     genomes_ch = params.input ? Channel.fromPath(params.input) : Channel.empty()
     stage_1(genomes_ch)
-
 }
 
 workflow stage_2_only {
-    rep_genomes = Channel.fromPath("${params.genome_dir}/*.${params.genome_extension}")
-    species_root_tree = Channel.fromPath("${params.species_root_tree}")
-    stage_2(rep_genomes, species_root_tree)
-}
-
-workflow stage_3_only {
-    clean_OG = Channel.fromPath(params.clean_og)
-    stage_3(clean_OG)
-}
-
-workflow stage_4_only {
     genome_ch = Channel.fromPath("${params.genome_dir}/*.${params.genome_extension}")
         .map { genome -> tuple(genome.baseName, genome) }
     protein_ch = Channel.fromPath("${params.proteins_dir}/*.faa")
@@ -100,29 +88,38 @@ workflow stage_4_only {
         .join(gff_ch)
         .join(gene_ch)
 
-    stage_4(assets_ch)
+    stage_2(assets_ch)
+}
+
+workflow stage_3_only {
+    genome_ch = Channel.fromPath("${params.genome_dir}/*.${params.genome_extension}")
+        .map { genome -> tuple(genome.baseName, genome) }
+    protein_ch = Channel.fromPath("${params.proteins_dir}/*.faa")
+        .map { faa -> tuple(faa.name.replaceFirst(/\.faa$/, ''), faa) }
+    gff_ch = Channel.fromPath("${params.gff_dir}/*.gff")
+        .map { gff -> tuple(gff.name.replaceFirst(/\.gff$/, ''), gff) }
+    gene_ch = Channel.fromPath("${params.genes_dir}/*.genes.fa")
+        .map { gene -> tuple(gene.name.replaceFirst(/\.genes\.fa$/, ''), gene) }
+
+    assets_ch = genome_ch
+        .join(protein_ch)
+        .join(gff_ch)
+        .join(gene_ch)
+
+    stage_3(assets_ch)
+}
+
+workflow stage_4_only {
+    clean_OG = Channel.fromPath(params.clean_og)
+    stage_4(clean_OG)
 }
 
 workflow stage_5_only {
+    filtered_og_ch = Channel.fromPath("${params.filtered_og_dir}/*.fa")
+        .map { og -> tuple(og.baseName, og) } 
+    species_root_tree = Channel.fromPath("${params.species_root_tree}")
+    gtdb_rep_genomes_list = Channel.fromPath("${params.gtdb_rep_genomes_file}")
+    checkm2_report = Channel.fromPath("${params.checkm2_report_file}")
 
-    // stage_2.out.filtered_og_ch, 
-    // stage_1.out.species_root_tree, 
-    // stage_1.out.gtdb_rep_genomes_list, 
-    // stage_1.out.checkm2_report
-
-    // genome_ch = Channel.fromPath("${params.genome_dir}/*.${params.genome_extension}")
-    //     .map { genome -> tuple(genome.baseName, genome) }
-    // protein_ch = Channel.fromPath("${params.proteins_dir}/*.faa")
-    //     .map { faa -> tuple(faa.name.replaceFirst(/\.faa$/, ''), faa) }
-    // gff_ch = Channel.fromPath("${params.gff_dir}/*.gff")
-    //     .map { gff -> tuple(gff.name.replaceFirst(/\.gff$/, ''), gff) }
-    // gene_ch = Channel.fromPath("${params.genes_dir}/*.genes.fa")
-    //     .map { gene -> tuple(gene.name.replaceFirst(/\.genes\.fa$/, ''), gene) }
-
-    // assets_ch = genome_ch
-    //     .join(protein_ch)
-    //     .join(gff_ch)
-    //     .join(gene_ch)
-
-    // stage_5(assets_ch)
+    stage_5(filtered_og_ch, species_root_tree, gtdb_rep_genomes_list, checkm2_report)
 }

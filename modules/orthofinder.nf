@@ -2,7 +2,7 @@ process ORTHOFINDER {
     tag "orthofinder"
     label "orthofinder"
 
-    publishDir "${params.outdir}/PhyloFunctionLens/", mode: 'symlink'
+    publishDir "${params.outdir}/FunEvoGenome/", mode: 'symlink'
 
     input:
     path "input_proteins/*"
@@ -36,7 +36,7 @@ process OG_PROCESS {
     tag "OG_process"
     label "OG_process"
 
-    publishDir "${params.outdir}/PhyloFunctionLens/", mode: 'symlink'
+    publishDir "${params.outdir}/FunEvoGenome/", mode: 'symlink'
 
     input:
     path "MultipleSequenceAlignments"

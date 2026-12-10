@@ -2,7 +2,7 @@ process GTDB_SELECT_REP {
     tag "gtdb_select_rep"
     label "gtdb_select_rep"
 
-    publishDir "${params.outdir}/PhyloFunctionLens/", mode: 'symlink'
+    publishDir "${params.outdir}/FunEvoGenome/", mode: 'symlink'
 
     input:
     path fetch_script, stageAs: 'fetch_rep_genome.sh'

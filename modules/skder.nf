@@ -2,7 +2,7 @@ process SKDER {
     tag "skder"
     label "skder"
 
-    publishDir "${params.outdir}/PhyloFunctionLens/", mode: 'symlink'
+    publishDir "${params.outdir}/FunEvoGenome/", mode: 'symlink'
 
     input:
     path high_quality_genomes_dir
@@ -16,6 +16,7 @@ process SKDER {
     """
     skder -g ${high_quality_genomes_dir} \
         -o skder \
+        -i 95 \
         --threads ${task.cpus} \
         --max-memory ${task.memory.toGiga()} \
         -d dynamic

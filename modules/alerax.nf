@@ -2,7 +2,7 @@ process ALERAX {
     tag "alerax"
     label "alerax"
 
-    publishDir "${params.outdir}/PhyloFunctionLens/", mode: 'symlink'
+    publishDir "${params.outdir}/FunEvoGenome/", mode: 'symlink'
 
     input:
     tuple path(og_fastas, stageAs: "filtered_OG/*"), path(gene_trees, stageAs: "gene_trees/*")

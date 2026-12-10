@@ -95,8 +95,7 @@ filter_and_score "$metadata" "$taxon" \
     | dedup_by_taxon "${levels[$rank]}" \
     > "$rep_tsv"
 
-grep -w -v "${taxon}" "$rep_tsv" > "${rep_tsv}.tmp" && mv "${rep_tsv}.tmp" "$rep_tsv"
-
+# grep -w -v "${taxon}" "$rep_tsv" > "${rep_tsv}.tmp" && mv "${rep_tsv}.tmp" "$rep_tsv"
 # cut -f1 "$rep_tsv" | sed -E 's/^(RS|GB)_//' > "$acc_list"
 # copy_genomes "$acc_list" "$genomic_reps" "$outpath"
 

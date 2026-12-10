@@ -2,7 +2,7 @@
     tag "cazyme"
     label "cazyme"
 
-    publishDir "${params.outdir}/PhyloFunctionLens/", mode: 'symlink'
+    publishDir "${params.outdir}/FunEvoGenome/", mode: 'symlink'
 
     input:
     path clean_OG

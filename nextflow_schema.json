@@ -1,0 +1,158 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://raw.githubusercontent.com///nextflow_schema.json",
+    "title": " pipeline parameters",
+    "description": "",
+    "type": "object",
+    "$defs": {
+        "input_output_options": {
+            "title": "Input/output options",
+            "type": "object",
+            "fa_icon": "fas fa-terminal",
+            "description": "Define where the pipeline should find input data and save output data.",
+            "required": [
+                "input",
+                "outdir"
+            ],
+            "properties": {
+                "input": {
+                    "type": "string",
+                    "format": "file-path",
+                    "exists": true,
+                    "schema": "assets/schema_input.json",
+                    "mimetype": "text/csv",
+                    "pattern": "^\\S+\\.csv$",
+                    "description": "Path to comma-separated file containing information about the samples in the experiment.",
+                    "help_text": "You will need to create a design file with information about the samples in your experiment before running the pipeline. Use this parameter to specify its location. It has to be a comma-separated file with 3 columns, and a header row.",
+                    "fa_icon": "fas fa-file-csv"
+                },
+                "outdir": {
+                    "type": "string",
+                    "format": "directory-path",
+                    "description": "The output directory where the results will be saved. You have to use absolute paths to storage on Cloud infrastructure.",
+                    "fa_icon": "fas fa-folder-open"
+                }
+            }
+        }
+    },
+    "allOf": [
+        {
+            "$ref": "#/$defs/input_output_options"
+        }
+    ],
+    "properties": {
+        "taxon": {
+            "type": "string"
+        },
+        "level": {
+            "type": "string"
+        },
+        "genome_extension": {
+            "type": "string",
+            "default": "fna"
+        },
+        "min_completeness": {
+            "type": "integer",
+            "default": 80
+        },
+        "max_contamination": {
+            "type": "integer",
+            "default": 5
+        },
+        "run_stage": {
+            "type": "string"
+        },
+        "clean_og": {
+            "type": "string"
+        },
+        "genome_dir": {
+            "type": "string",
+            "default": "./PhyloFunctionLens/rep_genomes"
+        },
+        "species_root_tree": {
+            "type": "string",
+            "default": "./PhyloFunctionLens/species_rooted.nwk"
+        },
+        "proteins_dir": {
+            "type": "string"
+        },
+        "gff_dir": {
+            "type": "string"
+        },
+        "genes_dir": {
+            "type": "string"
+        },
+        "checkm2_db": {
+            "type": "string",
+            "default": "/share/cn1_fs/database/checkm2/CheckM2_database/uniref100.KO.1.dmnd"
+        },
+        "gtdbtk_db": {
+            "type": "string",
+            "default": "/share/cn1_fs/database/GTDB_R232/release232"
+        },
+        "gtdbtk_genome": {
+            "type": "string",
+            "default": "/home/database/GTDB_R232/genomic_fasta_reps"
+        },
+        "gtdb_auxillary_metadata": {
+            "type": "string",
+            "default": "/share/data01/project/xujinxin/database/gtdb_r232/auxillary_files/metadata_r232.tsv"
+        },
+        "gtdb_tree_db": {
+            "type": "string",
+            "default": "/share/data01/project/xujinxin/database/gtdb_r232/genomic_files_reps"
+        },
+        "bakta_db": {
+            "type": "string",
+            "default": "/share/data01/project/xujinxin/database/bakta/db-light"
+        },
+        "eggNOG_db": {
+            "type": "string",
+            "default": "/share/data01/project/xujinxin/database/eggNOG7"
+        },
+        "dbcan_db": {
+            "type": "string",
+            "default": "/share/data01/project/xujinxin/database/dbcan5"
+        },
+        "card_db": {
+            "type": "string",
+            "default": "/share/data01/project/xujinxin/database/card"
+        },
+        "vf_db": {
+            "type": "string",
+            "default": "/share/data01/project/xujinxin/database/vfdb/VFDB_setA_pro.dmnd"
+        },
+        "antismash_db": {
+            "type": "string",
+            "default": "/share/data01/project/xujinxin/database/antismash"
+        },
+        "pfam_db": {
+            "type": "string",
+            "default": "/home/xujinxin/database/antismash/pfam/35.0"
+        },
+        "macsyfinder_models": {
+            "type": "string",
+            "default": "/home/xujinxin/database/macsyfinder/models"
+        },
+        "cctyper_db": {
+            "type": "string",
+            "default": "/share/data01/project/xujinxin/software/miniconda3/envs/cctyper/lib/python3.14/site-packages/cctyper/data"
+        },
+        "hgtector2_db": {
+            "type": "string",
+            "default": "/share/cn1_fs/database/hgtector_gtdbR232"
+        },
+        "merops_db": {
+            "type": "string",
+            "default": "/share/cn1_fs/database/merops/pepunit.dmnd"
+        },
+        "baktfold_db": {
+            "type": "string",
+            "default": "/share/data01/project/xujinxin/database/baktfold"
+        },
+        "genomespot_db": {
+            "type": "string",
+            "default": "/home/software/GenomeSPOT/models"
+        }
+    }
+}

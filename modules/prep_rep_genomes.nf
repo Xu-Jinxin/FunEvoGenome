@@ -2,7 +2,7 @@ process PREP_REP_GENOMES {
     tag "${genome_file.name}"
     label "prep_rep_genomes"
 
-    publishDir "${params.outdir}/PhyloFunctionLens/", mode: 'symlink'
+    publishDir "${params.outdir}/FunEvoGenome/", mode: 'symlink'
 
     input:
     path genome_file

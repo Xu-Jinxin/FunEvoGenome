@@ -3,7 +3,7 @@ process CHECKM2 {
     tag "checkm2"
     label "checkm2"
 
-    publishDir "${params.outdir}/PhyloFunctionLens/", mode: 'symlink'
+    publishDir "${params.outdir}/FunEvoGenome/", mode: 'symlink'
 
     input:
     path genomes_dir
@@ -34,7 +34,7 @@ process CHECKM2 {
 process FILTER_GENOMES {
     tag "filter_genomes"
     label "filter_genomes"
-    publishDir "${params.outdir}/PhyloFunctionLens/", mode: 'symlink'
+    publishDir "${params.outdir}/FunEvoGenome/", mode: 'symlink'
 
     input:
     path checkm2_dir

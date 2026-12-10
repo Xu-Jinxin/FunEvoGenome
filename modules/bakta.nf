@@ -2,7 +2,7 @@ process BAKTA {
     tag "bakta"
     label "bakta"
 
-    publishDir "${params.outdir}/PhyloFunctionLens/", mode: 'symlink'
+    publishDir "${params.outdir}/FunEvoGenome/", mode: 'symlink'
 
     input:
     path clean_OG, stageAs: 'OG.fa'

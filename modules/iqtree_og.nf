@@ -1,9 +1,9 @@
 process IQTREE_OG {
     tag "iqtree_og"
     label "iqtree_og"
-    errorStrategy 'ignore'
+    errorStrategy "ignore"
 
-    publishDir "${params.outdir}/PhyloFunctionLens/", mode: 'symlink'
+    publishDir "${params.outdir}/FunEvoGenome/", mode: 'symlink'
 
     input:
     tuple val(id), path(og)
@@ -21,7 +21,7 @@ process IQTREE_OG {
         exit 0
     fi
 
-    iqtree -m LG+I+G -s ${og} --prefix iqtree_og/${id} -T ${task.cpus} --ufboot 1000 -wbtl -nstop 20
+    iqtree -m LG+I+G -s ${og} --prefix iqtree_og/${id} -T ${task.cpus} --ufboot 1000 -wbtl --nmax 100
 
     """
 

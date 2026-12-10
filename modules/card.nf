@@ -2,7 +2,7 @@ process CARD {
     tag "card"
     label "card"
 
-    publishDir "${params.outdir}/PhyloFunctionLens/", mode: 'symlink'
+    publishDir "${params.outdir}/FunEvoGenome/", mode: 'symlink'
 
     input:
     path clean_OG
