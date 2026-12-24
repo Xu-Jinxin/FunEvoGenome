@@ -197,7 +197,7 @@ nextflow -c site.config run main.nf -profile local,singularity \
 nextflow -c site.config run main.nf -profile local,singularity \
     -params-file databases.yml \
     --taxon p__Halobacteriota --level family --outdir results_mixed \
-    --input /path/to/genomes --continuous_trait temperature_optimum
+    --input /path/to/genomes 
 ```
 
 在 Slurm 集群上，将 `-profile local,singularity` 改为 `-profile slurm,singularity`，并在 `site.config` 中指定分区。Nextflow 用单短横线传递运行选项，用双短横线传递流程参数。完整参数列表见 [nextflow_schema.json](nextflow_schema.json)。
