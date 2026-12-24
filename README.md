@@ -1,512 +1,374 @@
 # FunEvoGenome
 
-FunEvoGenome is a comprehensive comparative genomics and evolutionary biology workflow for ≤1000 MAGs or pure-culture genomes. It is specifically designed for deeply diverse datasets spanning classes, orders, and families, integrating a complete suite of quality control and dereplication, phylogenetic tree construction, and functional annotation to specialized functional mining (e.g., BGCs, CAZymes, defense systems) and HGT/DTL detection.
+简体中文 | [English](README.en.md)
 
-本流程基于 **Nextflow (DSL2)** 与 **Singularity** 容器化，覆盖从基因组质控、去冗余、物种树构建，到直系同源基因（OG）鉴定、功能注释、次级代谢基因簇挖掘、防御系统/CRISPR/HGT 检测，以及基因树与物种树 reconciliation 的完整分析链路。
+FunEvoGenome 是一个基于 [Nextflow DSL2](https://www.nextflow.io/docs/latest/) 的细菌和古菌比较基因组学流程。指定一个 [GTDB](https://gtdb.ecogenomic.org/) 分类群后，可以只分析 GTDB 代表基因组，也可以加入自己的基因组。
 
----
+流程生成有根物种树、基因组性状表、基因功能注释表和系统发育图，并通过基因树与物种树协调分析推断基因家族的进化事件。
 
-## 目录
+· [快速开始](#快速开始)
+· [输入与数据库](#输入与数据库)
+· [运行流程](#运行流程)
+· [单独运行一个阶段](#单独运行一个阶段)
+· [输出与解读](#输出与解读)
+· [常见问题](#常见问题)
 
-- [1. 分析流程](#1-分析流程)
-- [2. 环境依赖](#2-环境依赖)
-- [3. 数据库与配置文件](#3-数据库与配置文件)
-- [4. 输入数据](#4-输入数据)
-- [5. 快速开始](#5-快速开始)
-- [6. 从中间步骤开始 / 断点续跑](#6-从中间步骤开始--断点续跑)
-- [7. 参数说明](#7-参数说明)
-- [8. 输出目录](#8-输出目录)
-- [9. 模块与容器](#9-模块与容器)
-- [10. 资源与 profile](#10-资源与-profile)
-- [11. 常见问题与注意事项](#11-常见问题与注意事项)
-- [12. 工具引用](#12-工具引用)
+## 流程概览
 
----
+第 1 阶段准备共享数据。第 2 至 5 阶段分别接收所需文件，输入就绪后即可独立运行。下文用 **OG** 表示 OrthoFinder 定义的同源基因群（orthogroup），可包含同一基因组的多个基因拷贝。
 
-## 1. 分析流程
+| 阶段 | 主要分析 | 主要产物 |
+| --- | --- | --- |
+| [stage1](subworkflows/local/stage_1.nf) | 筛选 GTDB 代表基因组，处理可选的用户基因组，使用 IQ-TREE、Pyrodigal 和 OrthoFinder 建树、预测基因并划分 OG | 代表基因组、有根物种树、基因与蛋白序列、OG 比对及成员映射 |
+| [stage2](subworkflows/local/stage_2.nf) | 使用 GenomeSPOT 预测性状，整合基因组质量和分类信息，重建祖先性状 | 基因组特征表和系统发育图 |
+| [stage3](subworkflows/local/stage_3.nf) | 使用 dbCAN、antiSMASH、BiG-SCAPE、DefenseFinder 和 CRISPRCasTyper 分析基因簇及防御系统 | 各样本的注释和跨样本的基因簇聚类 |
+| [stage4](subworkflows/local/stage_4.nf) | 汇总 Bakta、Baktafold、eggNOG-mapper、dbCAN、CARD、VFDB 和 MEROPS 对 OG 代表蛋白的注释 | 按序列 ID 展开的基因注释表 |
+| [stage5](subworkflows/local/stage_5.nf) | 使用 IQ-TREE 推断基因树，使用 ALErax 在固定物种树上进行协调分析 | 基因树自举样本和基因家族协调结果 |
 
-### 1.1 总体流程图
+## 快速开始
 
-```
-输入基因组目录 (--input)
-        │
-        ▼
-┌─────────────────────────────────────────────────────────────────────┐
-│ stage_1  质控、去冗余、物种树                                       │
-│   CheckM2 → 质量过滤 → skDER 去冗余 → GTDB-Tk → GTDB 参考代表选择   │
-│   → 物种树构建与 rooting                                            │
-│   emit: rep_genomes, gtdbtk_out, species_root_tree,                 │
-│         gtdb_rep_genomes_list, checkm2_report                       │
-└─────────────────────────────────────────────────────────────────────┘
-        │
-        ▼
-┌─────────────────────────────────────────────────────────────────────┐
-│ stage_2  基因预测与直系同源基因                                     │
-│   Pyrodigal → OrthoFinder → OGFilter → MMseqs2 聚类                 │
-│   emit: assets_ch, clean_OG, filtered_og_ch                         │
-└─────────────────────────────────────────────────────────────────────┘
-        │
-        ├────────────────┬────────────────┬──────────────────────────┐
-        ▼                ▼                ▼                          ▼
-┌───────────────┐ ┌───────────────┐ ┌───────────────┐ ┌──────────────────────────┐
-│ stage_3       │ │ stage_4       │ │ stage_5       │ │ stage_6                  │
-│ OG 功能注释   │ │ BGC 挖掘      │ │ 防御系统/HGT  │ │ 基因树 + ALERAX          │
-│ BAKTA         │ │ CGCFINDER     │ │ DefenseFinder │ │ IQ-TREE (per OG)         │
-│ eggNOG        │ │ antiSMASH     │ │ CRISPRCasTyper│ │ ALERAX (DTL/transfer)    │
-│ dbCAN         │ │ BiG-SCAPE     │ │ HGTector2     │ │                          │
-│ RGI / VF      │ │               │ │               │ │                          │
-│ MEROPS        │ │               │ │               │ │                          │
-└───────────────┘ └───────────────┘ └───────────────┘ └──────────────────────────┘
-```
+下载或克隆仓库后，在含有 [main.nf](main.nf) 的项目根目录执行下列命令。示例选择 GTDB 的 `p__Halobacteriota`，按科选取代表基因组。
 
-### 1.2 各阶段说明
+### 1. 检查运行环境
 
-| Stage | 子流程 | 主要工作 |
-|---|---|---|
-| `stage_1` | `subworkflows/stage_1.nf` | CheckM2 质控，按完整度/污染度过滤，skDER 去冗余，GTDB-Tk 分类，按指定分类层级（`--level`）选择 GTDB 参考代表基因组，与用户基因组合并构建物种树并 rooting |
-| `stage_2` | `subworkflows/stage_2.nf` | Pyrodigal 基因预测（meta 模式，输出 GFF、基因序列、蛋白序列）；OrthoFinder 鉴定直系同源组；`OGFilter.py` 保留单拷贝且覆盖 ≥8 个物种的 OG；MMseqs2 以 70% identity 聚类得到非冗余 OG 代表序列 |
-| `stage_3` | `subworkflows/stage_3.nf` | 对 `clean_OG` 代表序列进行功能注释：BAKTA、eggNOG-mapper、dbCAN、RGI（CARD）、DIAMOND 比对 VFDB 与 MEROPS |
-| `stage_4` | `subworkflows/stage_4.nf` | 对每个基因组进行次级代谢基因簇挖掘：dbCAN `cgc_finder`、antiSMASH，以及基于 antiSMASH 结果的 BiG-SCAPE 聚类 |
-| `stage_5` | `subworkflows/stage_5.nf` | 对每个基因组进行防御系统（DefenseFinder）、CRISPR-Cas（CRISPRCasTyper）和 HGT（HGTector2）检测 |
-| `stage_6` | `subworkflows/stage_6.nf` | 对每个 `filtered_OG` 用 MAFFT + IQ-TREE 建基因树（1000 次 UFBoot），再将基因树、物种树、物种缺失比例送入 ALERAX 进行 reconciliation / DTL 分析 |
-
-> **注意**：`stage_3`、`stage_4`、`stage_5` 是 `stage_2` 的并列下游，三者互不依赖。`stage_4` 和 `stage_5` 需要的是 `stage_2` 的 `assets_ch`（每个基因组的 genome/faa/gff/genes），**不是** `total_OG_clean_70_rep_seq.fasta`。
-
----
-
-## 2. 环境依赖
-
-### 2.1 必需软件
-
-- **Nextflow**（DSL2）：开发与测试版本为 `26.04.6`，建议使用相同或更新版本。
-- **Singularity / Apptainer**：流程中的分析工具均通过容器运行。
-  - 安装方法参考：<https://github.com/sylabs/singularity>
-- **Slurm**（可选）：默认仍可通过 `-profile local` 在本机运行；集群运行使用 `-profile slurm`。
-- **seqkit**：`GTDB_SELECT_REP` 直接在宿主机执行（该 process 未配置容器），需要 `seqkit` 在 `PATH` 中。
-
-### 2.2 硬件建议
-
-流程内存需求较高，单个任务峰值例如：
-
-- GTDB-Tk：14 CPU / 120 GB
-- ALERAX：12 CPU / 80 GB
-- CheckM2：8 CPU / 40 GB
-- skDER：8 CPU / 60 GB
-- OrthoFinder：12 CPU / 60 GB
-- Bakta / eggNOG：8 CPU / 60 GB
-
-默认 `maxForks = 40`，实际部署时建议结合集群资源调整。
-
-### 2.3 容器
-
-`nextflow.config` 中已启用 Singularity：
-
-```groovy
-singularity {
-    cacheDir = '/share/data01/project/xujinxin/project/20260910_nextflow_v2/container'
-    enabled = true
-    autoMounts = true
-}
-```
-
-请把 `cacheDir` 改为本机/集群上可写、空间充足的目录。所有容器来自 `quay.io`；离线集群需要提前 `singularity pull` 到该缓存目录。
-
----
-
-## 3. 数据库与配置文件
-
-所有数据库路径在 `nextflow.config` 的 `params {}` 中配置。仓库中的默认值是开发环境的示例路径，**部署时必须改成自己的路径**。
-
-| 参数 | 用途 | 挂载点 |
-|---|---|---|
-| `checkm2_db` | CheckM2 的 `.dmnd` 数据库文件 | `/opt/checkm2_db/uniref100.KO.1.dmnd` |
-| `gtdbtk_db` | GTDB-Tk 参考数据库目录（示例为 GTDB R232） | `/opt/gtdbtk_db` |
-| `gtdb_auxillary_metadata` | GTDB metadata TSV（用于选择参考代表） | 宿主机直接读取 |
-| `gtdbtk_genome` | GTDB `genomic_fasta_reps` 目录 | 宿主机直接读取 |
-| `bakta_db` | Bakta 数据库 | `/opt/bakta_db` |
-| `eggNOG_db` | eggNOG-mapper 数据目录 | `/opt/eggNOG_db` |
-| `dbcan_db` | dbCAN 数据库 | `/opt/dbcan_db` |
-| `card_db` | CARD 数据库 | `/opt/card_db` |
-| `vf_db` | VFDB DIAMOND 数据库文件 | `/opt/vf_db` |
-| `antismash_db` | antiSMASH 数据库 | `/opt/antismash_db` |
-| `pfam_db` | Pfam-A.hmm 所在目录（BiG-SCAPE 使用） | `/opt/pfam_db` |
-| `macsyfinder_models` | DefenseFinder / MacSyFinder 模型目录 | `/opt/macsyfinder` |
-| `cctyper_db` | CRISPRCasTyper 数据目录 | `/opt/cctyper_db` |
-| `hgtector2_db` | HGTector2 数据库（含 `db/` 与 `taxdump/`） | `/opt/hgtector2_db` |
-| `merops_db` | MEROPS DIAMOND 数据库文件 | `/opt/merops_db` |
-
-各模块的容器与资源定义在 `modules/*.config` 中，由 `nextflow.config` 末尾的 `includeConfig` 统一加载。
-
----
-
-## 4. 输入数据
-
-- 一个基因组目录，包含待分析的基因组 FASTA 文件（`--input` 传入目录路径）。
-- 默认扩展名为 `fa`（由 `genome_extension` 控制）。
-- 每个文件一个基因组；**文件名（不含扩展名）作为样本 ID**，请勿包含空格。
-- 输入应为**核苷酸基因组**，不是蛋白序列。
-- 建议单次运行不超过 **1000** 个基因组。
-- 所有基因组应来自**同一个域**（细菌或古菌）。`find_common_taxon.sh` 检测到 GTDB-Tk 同时产生 `bac120` 和 `ar53` 结果时会主动报错退出。
-
-示例：
+- Linux、Bash、GNU `getopt`、`awk` 和常用 Unix 工具。
+- [Nextflow](https://www.nextflow.io/docs/latest/install.html) 及兼容的 Java。项目启用了 `nf-cgroup-metrics@1.0.1`，首次运行需能下载该插件，离线环境需预先缓存。
+- [SingularityCE](https://docs.sylabs.io/guides/latest/user-guide/) 及对所需镜像的访问权限。默认启用 Singularity，镜像版本和数据库挂载方式见 [conf/modules.config](conf/modules.config)。
 
 ```bash
-nextflow run main.nf \
-    --input /path/to/genomes \
-    --outdir /path/to/results \
-    -profile slurm
+java -version
+nextflow -version
+singularity --version
 ```
 
----
-
-## 5. 快速开始
-
-### 5.1 完整流程（local）
+### 2. 预览完整流程
 
 ```bash
-nextflow run main.nf \
-    --input /path/to/genomes \
-    --outdir /path/to/results \
-    -profile local
+nextflow run main.nf -preview -with-dag workflow.dot \
+    --taxon p__Halobacteriota --level family --outdir results
 ```
 
-### 5.2 完整流程（Slurm）
+`-preview` 仅生成任务依赖图，不执行分析，也不会验证数据库内容或镜像能否运行。
 
-```bash
-nextflow run main.nf \
-    --input /path/to/genomes \
-    --outdir /path/to/results \
-    -profile slurm
-```
+### 3. 运行
 
-`slurm` profile 默认队列为 `gn`，请按集群实际情况修改 `nextflow.config` 中的 `queue`。
+按[输入与数据库](#输入与数据库)准备 `site.config` 和 `databases.yml`。
 
-### 5.3 断点续跑
+## 输入与数据库
 
-成功完成的任务会被缓存；使用相同的工作目录并加 `-resume`：
-
-```bash
-nextflow run main.nf \
-    --input /path/to/genomes \
-    --outdir /path/to/results \
-    -profile slurm -resume
-```
-
----
-
-## 6. 从中间步骤开始 / 断点续跑
-
-除了 `-resume`，流程内置了 `--run_stage` 参数，可以只执行某个阶段。当前支持 `stage_3` 和 `stage_4`。
-
-### 6.1 只运行 stage_3
-
-适用场景：已经有 `total_OG_clean_70_rep_seq.fasta`，只需要做功能注释。
-
-```bash
-nextflow run main.nf \
-    --run_stage stage_3 \
-    --clean_og /path/to/old_outdir/gencomp/total_OG_clean_70_rep_seq.fasta \
-    --outdir /path/to/new_outdir \
-    -profile slurm
-```
-
-前置条件：
-
-- `clean_og` 指向 `stage_2` 输出的 `total_OG_clean_70_rep_seq.fasta`。
-
-### 6.2 只运行 stage_4
-
-适用场景：已经完成 `stage_2`，只需要做 BGC 挖掘。
-
-```bash
-nextflow run main.nf \
-    --run_stage stage_4 \
-    --assets_dir /path/to/old_outdir/gencomp \
-    --outdir /path/to/new_outdir \
-    -profile slurm
-```
-
-`assets_dir` 必须是上一次运行的 `gencomp` 目录，且包含：
-
-```
-gencomp/
-├── rep_genomes/*.fa
-└── pyrodigal/
-    ├── proteins/*.faa
-    ├── gff/*.gff
-    └── genes/*.genes.fa
-```
-
-> 注意：`total_OG_clean_70_rep_seq.fasta` 是 `stage_3` 的输入，不是 `stage_4` 的输入。`stage_4` 需要的是每个基因组的 `genome/faa/gff/genes` 资产。
-
-### 6.3 stage_5 / stage_6 单步运行
-
-当前版本没有为 `stage_5`、`stage_6` 提供 `--run_stage` 入口。如需单独运行：
-
-- 使用完整流程 + `-resume`，让已完成的阶段走缓存；
-- 或者参考 `stage_4_only` 的写法，在 `main.nf` 中新增 `stage_5_only` / `stage_6_only` 分支。
-
-`stage_6`（IQ-TREE + ALERAX）除 `filtered_og_ch` 外，还需要 `stage_1` 的：
-
-- `species_root_tree`（`gtdbtk.infer/gtdbtk.rooted.tree`）
-- `gtdb_rep_genomes_list`（`gtdb_rep_genomes/representative_genome.tsv`）
-- `checkm2_report`（`checkm2/quality_report.tsv`）
-
-### 6.4 关于 `publishDir` 和软链接
-
-所有结果通过 `publishDir "${params.outdir}/gencomp/", mode: 'symlink'` 发布。`gencomp/` 中的文件可能是指向 `work/` 的软链接：
-
-- 保留 `work/` 目录，否则旧结果的软链接会失效；
-- 需要长期归档时，请复制实体文件（如 `cp -L`）。
-
----
-
-## 7. 参数说明
-
-### 7.1 核心参数
+### 选择基因组
 
 | 参数 | 默认值 | 说明 |
-|---|---|---|
-| `--input` | `null` | 输入基因组目录 |
-| `--outdir` | `null` | 输出根目录；结果写入 `${outdir}/gencomp` |
-| `--genome_extension` | `fa` | 基因组文件扩展名 |
-| `--min_completeness` | `70` | CheckM2 完整度阈值（%） |
-| `--max_contamination` | `5` | CheckM2 污染度阈值（%） |
-| `--level` | `order` | GTDB 参考代表选择的分类层级：`phylum` / `class` / `order` / `family` / `genus` / `species` |
-| `--run_stage` | `null` | 只运行单个阶段：`stage_3` 或 `stage_4` |
-| `--clean_og` | `null` | `stage_3` 单步运行时使用的 `total_OG_clean_70_rep_seq.fasta` |
-| `--assets_dir` | `null` | `stage_4` 单步运行时使用的上次 `gencomp` 目录 |
+| --- | --- | --- |
+| `--taxon` | 必填 | 在 GTDB 分类字符串中匹配的分类群，保留层级前缀，例如 `p__Halobacteriota` |
+| `--level` | 必填 | GTDB 代表选取层级和绘图分组层级，支持 `phylum`、`class`、`order`、`family`、`genus`、`species` |
+| `--outdir` | 必填 | 结果发布目录，例如 `results` |
+| `--input` | 可选 | 用户基因组目录，例如 `./genomes`。省略时只使用 GTDB 代表基因组 |
+| `--genome_extension` | `fna` | 基因组文件扩展名，不含开头的点 |
+| `--min_completeness` | `80` | 用户基因组的最低完整度（%），包含边界值 |
+| `--max_contamination` | `5` | 用户基因组的最高污染率（%），包含边界值 |
 
-### 7.2 数据库参数
+**GTDB 代表基因组**按 `完整度 − 5 × 污染率` 排序，在指定层级的每个分类单元保留得分最高的候选。建议选择比目标分类群更细的层级。OG 筛选要求至少 4 个基因组，样本过少会导致没有可用的 OG。
 
-见 [3. 数据库与配置文件](#3-数据库与配置文件)。
+**用户基因组**放在同一个目录中，每个样本一个未压缩的核酸 FASTA 文件，例如 `genomes/sample_A.fna` 和 `genomes/sample_B.fna`。传入目录路径，路径和文件名应避免空格，样本名还应避免双下划线 `__`。流程用 `__` 分隔基因组 ID 和序列 ID。
 
-### 7.3 流程行为参数
+用户基因组依次经过 CheckM2 质控、skDER 去冗余（95% ANI）和 GTDB-Tk 分类，保留匹配目标分类群的样本。分析需要将细菌和古菌分开运行，当前用户筛选模块按一组 GTDB-Tk 分类表和比对文件读取输入。
 
-以下参数在 `nextflow.config` 中：
+### 配置计算环境
 
-| 配置 | 默认值 | 说明 |
-|---|---|---|
-| `process.executor` | `local` | 执行器，`slurm` profile 会覆盖 |
-| `process.cpus` | `4` | 默认 CPU |
-| `process.memory` | `20.GB` | 默认内存 |
-| `process.time` | `24.h` | 默认运行时间 |
-| `process.maxForks` | `40` | 最大并行任务数 |
-| `process.errorStrategy` | `finish` | 出错后等待已启动任务结束再退出 |
-
-各 process 在 `modules/*.config` 中通过 `withLabel` 覆盖 CPU/内存/容器。
-
----
-
-## 8. 输出目录
-
-所有结果统一发布到 `${params.outdir}/gencomp/`：
-
-```
-<outdir>/
-└── gencomp/
-    ├── checkm2/
-    │   ├── quality_report.tsv
-    │   └── ...
-    ├── high_quality_genomes/
-    ├── skder/
-    │   └── Dereplicated_Representative_Genomes/
-    ├── gtdbtk/
-    ├── rep_genomes/                        # 下游使用的基因组（用户 + GTDB 参考）
-    ├── gtdb_rep_genomes/
-    │   └── representative_genome.tsv
-    ├── gtdbtk.infer/
-    │   └── gtdbtk.rooted.tree              # species_root_tree（树标签已去除 RS_/GB_ 前缀）
-    ├── pyrodigal/
-    │   ├── gff/<id>.gff
-    │   ├── genes/<id>.genes.fa
-    │   └── proteins/<id>.faa
-    ├── orthofinder/
-    │   ├── OGfilter/OG*.fa
-    │   └── ...
-    ├── total_OG.clean.fa
-    ├── total_OG_clean_70_rep_seq.fasta     # clean_OG
-    ├── bakta/
-    ├── eggNOG/
-    ├── dbcan/
-    ├── card/
-    ├── vf/
-    ├── merops/
-    ├── cgc/<genome>/
-    ├── antismash/<genome>/
-    ├── bigscape/
-    ├── defensefinder/<genome>/
-    ├── crisprcastyper/<genome>/
-    ├── hgtector2/<genome>/
-    ├── iqtree_og/<OG>/
-    ├── family.txt                          # ALERAX 输入
-    ├── missing.txt                         # ALERAX 输入的物种缺失比例
-    └── output_3_per_family*                # ALERAX reconciliation 结果
-```
-
----
-
-## 9. 模块与容器
-
-| Stage | Process | 工具 / 版本 | 容器 |
-|---|---|---|---|
-| 1 | `CHECKM2` | CheckM2 1.1.0 | `quay.io/biocontainers/checkm2:1.1.0--pyh7e72e81_1` |
-| 1 | `FILTER_GENOMES` | awk / cp | 宿主机 |
-| 1 | `SKDER` | skDER 1.3.7 | `quay.io/biocontainers/skder:1.3.7--py310hd766df8_0` |
-| 1 | `GTDBTK` | GTDB-Tk 2.7.2 | `quay.io/biocontainers/gtdbtk:2.7.2--pyhdfd78af_0` |
-| 1 | `GTDB_SELECT_REP` | find_common_taxon / fetch_rep_genome / seqkit | 宿主机 |
-| 1 | `ROOT_TREE` | GTDB-Tk 2.7.2 | `quay.io/biocontainers/gtdbtk:2.7.2--pyhdfd78af_0` |
-| 2 | `PYRODIGAL` | Pyrodigal 3.7.1 | `quay.io/biocontainers/pyrodigal:3.7.1--py310h7c10099_1` |
-| 2 | `ORTHOFINDER` | OrthoFinder 2.5.5 | `quay.io/biocontainers/orthofinder:2.5.5--hdfd78af_2` |
-| 2 | `CLUSTER_ORTHOLOGS` | MMseqs2 | `quay.io/biocontainers/mmseqs2:18.8cc5c--hd6d6fdc_0` |
-| 3 | `BAKTA` | Bakta 1.12.1 | `quay.io/biocontainers/bakta:1.12.1--pyhdfd78af_0` |
-| 3 | `EGGNOG` | eggNOG-mapper 3.0.0-beta6 | `quay.io/biocontainers/eggnog-mapper:3.0.0-beta6` |
-| 3 | `CAZYME` | dbCAN 5.2.9 | `quay.io/biocontainers/dbcan:5.2.9--pyhdfd78af_0` |
-| 3 | `RGI` | RGI 6.0.8 | `quay.io/biocontainers/rgi:6.0.8--pyh05cac1d_0` |
-| 3 | `VF` | DIAMOND 2.2.6 | `quay.io/biocontainers/diamond:2.2.6--he361c42_0` |
-| 3 | `MEROPS` | DIAMOND 2.2.6 | `quay.io/biocontainers/diamond:2.2.6--he361c42_0` |
-| 4 | `CGCFINDER` | dbCAN 5.2.9 | `quay.io/biocontainers/dbcan:5.2.9--pyhdfd78af_0` |
-| 4 | `ANTISMASH` | antiSMASH 8.0.4 | `quay.io/biocontainers/antismash:8.0.4--pyhdfd78af_0` |
-| 4 | `BIGSCAPE` | BiG-SCAPE 2.0.3 | `quay.io/biocontainers/bigscape:2.0.3--pyhdfd78af_0` |
-| 5 | `DEFENSEFINDER` | DefenseFinder 3.0.0 | `quay.io/biocontainers/defense-finder:3.0.0--pyhdfd78af_0` |
-| 5 | `CCTYPER` | CRISPRCasTyper 1.9.0 | `quay.io/mahoon/cctyper:1.9.0` |
-| 5 | `HGTECTOR2` | HGTector2 0.2.1 | `quay.io/mahoon/hgtector:0.2.1` |
-| 6 | `IQTREE_OG` | MAFFT + IQ-TREE（OrthoFinder 容器） | `quay.io/biocontainers/orthofinder:2.5.5--hdfd78af_2` |
-| 6 | `ALERAX` | ALERAX 1.4.0 | `quay.io/biocontainers/alerax:1.4.0--heeb98d5_0` |
-
-> `CLUSTER_ORTHOLOGS` 在 `modules/orthofinder.nf` 中定义，但容器配置位于 `modules/orthofinder.config`。
-
----
-
-## 10. 资源与 profile
-
-### 10.1 内置 profile
-
-| Profile | 说明 |
-|---|---|
-| `local` | 本机执行 |
-| `slurm` | Slurm 执行；默认队列 `gn`，`queueSize=100`，`submitRateLimit=10/1sec` |
-
-### 10.2 资源覆盖
-
-`nextflow.config` 的默认值为 4 CPU / 20 GB / 24 h，各 process 的 `withLabel` 配置会覆盖。若集群资源与默认值不同，建议：
-
-- 修改 `modules/*.config` 中的 `cpus` / `memory`；
-- 或使用自定义 config 覆盖，例如：
+[默认配置](nextflow.config) 中的绝对路径和 Slurm 分区属于原运行环境。请在项目根目录新建 `site.config`，指定可写的镜像缓存目录。集群运行时，提交节点和计算节点需能访问相同的项目、工作目录、缓存和数据库路径。
 
 ```groovy
-process {
-    withLabel: 'gtdbtk' { memory = '100 GB' }
-    withLabel: 'alerax' { cpus = 8; memory = '60 GB' }
-}
+singularity.cacheDir = "${launchDir}/.singularity-cache"
+
+// 使用 Slurm 时取消注释，改为集群实际分区
+// process.queue = 'your_partition'
 ```
 
-运行：
+运行前请核对[通用资源设置](conf/base.config)和[各任务资源申请](conf/modules.config)。例如，OrthoFinder 默认首次申请 20 个 CPU 和 120 GB 内存，GTDB-Tk 申请 14 个 CPU 和 120 GB 内存。
+
+### 配置数据库
+
+仓库不包含数据库，请自行准备所需数据库和模型，将下列内容保存为 `databases.yml`，按实际目录修改绝对路径。使用 `-params-file databases.yml` 传入数据库参数，让容器挂载路径与任务读取的路径一致。
+
+```yaml
+# stage1 的 GTDB 参考数据，stage2 也会读取 metadata
+gtdb_auxillary_metadata: /data/db/gtdb/metadata_r232.tsv
+# download and gunzip 
+# https://data.gtdb.aau.ecogenomic.org/releases/release232/232.0/ar53_metadata_r232.tsv.gz
+# https://data.gtdb.aau.ecogenomic.org/releases/release232/232.0/bac120_metadata_r232.tsv.gz
+
+gtdbtk_genome: /data/db/gtdb/genomic_fasta_reps
+# download and gunzip 
+# https://data.gtdb.aau.ecogenomic.org/releases/release232/232.0/genomic_files_reps/gtdb_genomes_reps_r232.tar.gz
+
+gtdb_tree_db: /data/db/gtdb/trees
+# download 
+# https://data.gtdb.aau.ecogenomic.org/releases/release232/232.0/ar53_r232.tree
+# https://data.gtdb.aau.ecogenomic.org/releases/release232/232.0/bac120_r232.tree
+# https://data.gtdb.aau.ecogenomic.org/releases/release232/232.0/genomic_files_reps/ar53_msa_reps_r232.faa.gz
+# https://data.gtdb.aau.ecogenomic.org/releases/release232/232.0/genomic_files_reps/bac120_msa_reps_r232.faa.gz
+
+gtdbtk_db: /data/db/gtdb/release232
+# Reference： https://ecogenomics.github.io/GTDBTk/installing/index.html
+# https://data.gtdb.ecogenomic.org/releases/release232/232.0/auxillary_files/gtdbtk_package/full_package/gtdbtk_r232_data.tar.gz
+
+# stage1 加入用户基因组时需要
+checkm2_db: /data/db/checkm2/uniref100.KO.1.dmnd
+# Reference：https://github.com/chklovski/CheckM2
+
+# stage2
+genomespot_db: /data/db/genomespot/models
+# Reference：https://github.com/cultivarium/GenomeSPOT
+
+# stage3
+antismash_db: /data/db/antismash
+# Reference：https://docs.antismash.secondarymetabolites.org/install/
+dbcan_db: /data/db/dbcan
+# Reference：https://github.com/bcb-unl/run_dbcan
+pfam_db: /data/db/pfam
+# Reference：https://www.ebi.ac.uk/interpro/download/Pfam
+macsyfinder_models: /data/db/macsyfinder/models
+# Reference：https://github.com/mdmparis/defense-finder
+cctyper_db: /data/db/cc_typer/data
+# Reference：
+
+# stage4
+bakta_db: /data/db/bakta/db-light
+# Reference：https://github.com/oschwengers/bakta#database
+baktfold_db: /data/db/baktfold
+# Reference：https://github.com/gbouras13/baktfold
+eggNOG_db: /data/db/eggnog
+# Reference：https://github.com/eggnogdb/eggnog-mapper
+card_db: /data/db/card
+# Reference：https://github.com/arpcard/rgi/blob/master/docs/rgi_load.rst
+vf_db: /data/db/vfdb/VFDB_setA_pro.dmnd
+# Reference：https://www.mgc.ac.cn/VFs/Down/VFDB_setA_pro.fas.gz
+merops_db: /data/db/merops/pepunit.dmnd
+# Reference：https://www.ebi.ac.uk/merops/download_list.shtml
+```
+
+
+<details>
+<summary>核对 GTDB R232 的文件布局和 metadata 列顺序</summary>
+
+[物种树模块](modules/local/gtdb_tree.nf) 按域读取固定的 R232 文件名。细菌使用 `bac120`，古菌使用 `ar53`。请确保 [GTDB 参考数据](https://data.gtdb.ecogenomic.org/releases/) 的组装版本、树梢 ID、比对序列 ID 和 metadata 相互匹配。
+
+```text
+/data/db/gtdb/
+├── metadata_r232.tsv
+├── genomic_fasta_reps/
+│   ├── GCA/007/GCA_007122875.1_genomic.fna.gz
+│   └── GCF/039/GCF_039641995.1_genomic.fna.gz
+└── trees/
+    ├── ar53_r232.tree
+    ├── ar53_msa_reps_r232.faa.gz
+    ├── bac120_r232.tree
+    └── bac120_msa_reps_r232.faa.gz
+```
+
+例如，[代表筛选脚本](bin/fetch_rep_genome.sh) 会把 `GB_GCA_007122875.1` 映射到上面的 `GCA/007/` 路径。脚本与[基因组汇总脚本](bin/genome_summary.sh) 按固定列号读取带表头的 TSV，使用其他来源的 metadata 前请先核对列顺序。
+
+| 列号（从 1 开始） | 脚本读取的内容 |
+| --- | --- |
+| 1、3、4 | accession、完整度、污染率 |
+| 13、16、17 | 编码密度、GC 含量、基因组大小（bp） |
+| 18、19、20 | GTDB 代表基因组 ID、代表标记（`t`）、GTDB 分类 |
+| 66 | NCBI 物种名称 |
+
+</details>
+
+## 运行流程
+
+准备好所需数据库后，省略 `--run_stage` 即可运行全部五个阶段。如果此前已运行第 1 阶段，保留原工作目录并加上 `-resume`，Nextflow 会尝试复用输入及配置仍然匹配的任务。
+
+**只使用 GTDB 代表基因组**
 
 ```bash
-nextflow run main.nf -c my_resources.config ...
+nextflow -c site.config run main.nf -profile local,singularity \
+    -params-file databases.yml \
+    --taxon p__Halobacteriota --level family --outdir results \
+    -resume
 ```
 
-### 10.3 ALERAX 的 MPI 参数
-
-ALERAX 通过 `mpiexec -np ${task.cpus}` 启动。如果 OpenMPI 报：
-
-```
-There are not enough slots available in the system ...
-```
-
-说明容器内的 OpenMPI 没有识别到 Slurm 分配，按物理核数计算 slot。流程中已使用：
+**加入用户基因组，并绘制最适温度的祖先重建图**
 
 ```bash
-mpiexec --use-hwthread-cpus --oversubscribe -np ${task.cpus}
+nextflow -c site.config run main.nf -profile local,singularity \
+    -params-file databases.yml \
+    --taxon p__Halobacteriota --level family --outdir results_mixed \
+    --input /path/to/genomes --continuous_trait temperature_optimum
 ```
 
-若仍有问题，可按集群情况调整 `cpus` 或 MPI 参数。
+在 Slurm 集群上，将 `-profile local,singularity` 改为 `-profile slurm,singularity`，并在 `site.config` 中指定分区。Nextflow 用单短横线传递运行选项，用双短横线传递流程参数。完整参数列表见 [nextflow_schema.json](nextflow_schema.json)。
 
----
+## 单独运行一个阶段
 
-## 11. 常见问题与注意事项
+`--run_stage` 接受 `stage1` 至 `stage5` 中的一个值。每个入口都需要 `--taxon`、`--level` 和 `--outdir`，单跑第 2 至 5 阶段时需提供已有文件。
 
-### 11.1 部署前必须修改的配置
+> [!IMPORTANT]
+> 单阶段输入的默认路径从启动目录下的 `./FunEvoGenome/` 开始，修改 `--outdir` 只影响新结果的发布位置。以下示例都从 `results/FunEvoGenome/` 读取第 1 阶段的结果。
 
-1. `nextflow.config` 中所有数据库路径；
-2. `singularity.cacheDir`；
-3. Slurm profile 的 `queue`（默认 `gn`）；
-4. 视集群资源调整各模块的 `cpus` / `memory`。
+### 第 2、3 阶段共用的输入
 
-### 11.2 基因组 ID 与 `RS_` / `GB_` 前缀
-
-GTDB 参考基因组在 metadata / GTDB-Tk 结果中带有 `RS_`（representative species）或 `GB_`（GenBank representative）前缀，但真实的 NCBI accession 是 `GCF_...` / `GCA_...`。
-
-流程的处理方式：
-
-- `fetch_rep_genome.sh` 在复制 GTDB 参考基因组时去掉前缀，`rep_genomes/*.fa` 使用 `GCF_...` / `GCA_...`；
-- `ROOT_TREE` 在生成 `gtdbtk.rooted.tree` 后会把树标签中的 `RS_` / `GB_` 去掉；
-- `ALERAX` 的 `mapping` 和 `missing.txt` 同样使用去前缀后的 ID。
-
-因此三处物种 ID 保持一致。升级或替换 GTDB 数据后，建议先检查去前缀是否产生重复：
+四个目录通过文件名中的样本 ID 配对。以样本 `A` 为例，需同时存在 `A.fna`、`A.faa`、`A.gff` 和 `A.genes.fa`。缺少任一文件的样本不会进入后续任务。
 
 ```bash
-cut -f1 gencomp/gtdb_rep_genomes/representative_genome.tsv \
-  | sed -E 's/^(RS|GB)_//' \
-  | sort | uniq -d
+base=results/FunEvoGenome/Genome_Prep
+nextflow -c site.config run main.nf -profile local,singularity \
+    -params-file databases.yml \
+    --run_stage stage2 --taxon p__Halobacteriota --level family --outdir traits \
+    --species_root_tree "$base/species_rooted.nwk" \
+    --genome_dir "$base/rep_genomes" \
+    --proteins_dir "$base/pyrodigal/proteins" \
+    --gff_dir "$base/pyrodigal/gff" \
+    --genes_dir "$base/pyrodigal/genes"
 ```
 
-无输出表示没有重复。
+- **第 2 阶段**从 `--genome_dir` 的上一级目录查找 `checkm2/quality_report.tsv` 和 `gtdbtk/*.summary.tsv`。两者均缺失时按纯 GTDB 数据处理，只找到一项时会报错。添加 `--plot_genome_features false` 可只预测和汇总性状，此时可省略树文件。
+- **第 3 阶段**将上例的 `stage2` 换成 `stage3`，移除 `--species_root_tree` 参数，保留四个目录参数即可。
 
-### 11.3 `-stub` 模式的限制
+### 第 4 阶段复用 OG 代表蛋白
 
-仓库中部分 process 的 `stub` 块不完整，例如：
+```bash
+nextflow -c site.config run main.nf -profile local,singularity \
+    -params-file databases.yml \
+    --run_stage stage4 --taxon p__Halobacteriota --level family --outdir annotations \
+    --clean_og results/FunEvoGenome/Genome_Prep/OG.fa
+```
 
-- `GTDB_SELECT_REP` 的 stub 只创建 `gtdbtk`，但声明的输出是 `rep_genomes/*` 和 `gtdb_rep_genomes/representative_genome.tsv`；
-- `RGI` 的 stub 创建 `rgi`，但输出声明是 `card`；
-- `IQTREE_OG` 的 stub 只创建 `iqtree_og`，没有 `iqtree_og/${id}/${id}.ufboot`。
+默认读取与 `OG.fa` 同目录的 `OG_seq_map.tsv`。映射表放在其他位置时用 `--og_seq_map` 指定。表头为 `OG` 和 `SeqID`，两列以制表符分隔，代表蛋白的 FASTA ID 应与 `SeqID` 一致。
 
-因此 `-stub-run` 可能在中途报 `Missing output file(s)`。这只是测试桩的问题，不影响真实数据运行；不要用 stub 结果判断流程是否正确。
+### 第 5 阶段复用 OG 比对和有根物种树
 
-### 11.4 常见运行错误
+以下示例使用纯 GTDB 数据，因此传入仓库提供的空 CheckM2 报告。如果第 1 阶段加入了用户基因组，请将 `base` 指向相应结果，并把报告改为 `"$base/checkm2/quality_report.tsv"`。
 
-| 现象 | 原因 | 处理 |
-|---|---|---|
-| `Invalid process definition -- check for missing or out-of-order section labels` | process 内有空的 `output:` 段，或 section 顺序错误 | 确保顺序为 `input:` → `output:` → `script:` → `stub:`，且每段非空 |
-| `No such property: xxx for class: ...ChannelOut` | `main.nf` 引用了子流程 `emit:` 中不存在的输出 | 检查对应 `subworkflows/stage_x.nf` 的 `emit:` 块 |
-| OpenMPI `not enough slots` | 容器内 OpenMPI 未识别 Slurm 分配 | 使用 `--use-hwthread-cpus --oversubscribe`（已内置） |
-| `publishDir` 结果链接失效 | `work/` 被清理 | 保留 `work/`，或用 `cp -L` 归档实体文件 |
-| GTDB-Tk 同时出现 `bac120` 与 `ar53` | 输入混合了细菌和古菌 | 分开运行，单次只处理一个域 |
+```bash
+base=results/FunEvoGenome/Genome_Prep
+nextflow -c site.config run main.nf -profile local,singularity \
+    --run_stage stage5 --taxon p__Halobacteriota --level family --outdir evolution \
+    --filtered_og_dir "$base/OGfilter" \
+    --species_root_tree "$base/species_rooted.nwk" \
+    --gtdb_rep_genomes_file "$base/gtdb_rep_genomes/representative_genome.tsv" \
+    --checkm2_report_file assets/empty_checkm2_report.tsv
+```
 
-### 11.5 中间结果复用
+## 输出与解读
 
-- `stage_3` 只需要 `total_OG_clean_70_rep_seq.fasta`；
-- `stage_4` 只需要 `rep_genomes/` 和 `pyrodigal/{proteins,gff,genes}/`；
-- `stage_6` 需要 `stage_1` 的物种树、CheckM2 报告、GTDB 代表列表，以及 `stage_2` 的 `filtered_OG` 与 IQ-TREE 基因树；
-- 所有阶段都建议配合 `-resume` 使用，避免重复计算。
+完整流程在 `--outdir` 下发布两个目录。以下以默认连续性状 `gc_percentage` 和分类层级 `family` 为例，列出主要结果。
 
----
+```text
+results/
+├── FunEvoGenome/
+│   ├── gtdb_rep_genomes/representative_genome.tsv
+│   ├── rep_genomes/
+│   ├── species_rooted.nwk
+│   ├── pyrodigal/
+│   ├── orthofinder/
+│   ├── OGfilter/
+│   ├── OG.fa
+│   ├── OG_seq_map.tsv
+│   ├── genomespot/
+│   ├── summary/
+│   │   ├── genome.feature.summary.tsv
+│   │   └── gene.annotation.summary.tsv
+│   ├── figure/
+│   │   ├── genome_feature.pdf
+│   │   ├── tree_oxygen_family.pdf
+│   │   └── tree_gc_percentage_family.pdf
+│   ├── iqtree_og/
+│   └── alerax/
+└── GeneCluster_Annotations/
+    ├── cgcfinder/
+    ├── antismash/
+    ├── bigscape/
+    ├── defensefinder/
+    └── crisprcastyper/
+```
 
-## 12. 工具引用
+> [!WARNING]
+> `summary/` 下的两张表和 `figure/` 下的三张图以文件副本发布。多数其他结果是指向 `work/` 的符号链接。清理工作目录前请先将需要长期保存的结果复制为实体文件。续跑还需要保留 `.nextflow/cache/`。
 
-使用本流程时，请引用其中使用的分析工具。各工具的官方项目与引用信息见：
+### 两张汇总表
 
-| 工具 | 项目地址 |
-|---|---|
-| Nextflow | https://www.nextflow.io |
-| CheckM2 | https://github.com/chklovski/CheckM2 |
-| GTDB-Tk | https://github.com/Ecogenomics/GTDBTk |
-| skDER | https://github.com/raufs/skDER |
-| Pyrodigal | https://github.com/althonos/pyrodigal |
-| OrthoFinder | https://github.com/davidemms/OrthoFinder |
-| MMseqs2 | https://github.com/soedinglab/MMseqs2 |
-| Bakta | https://github.com/oschwengers/bakta |
-| eggNOG-mapper | https://github.com/eggnogdb/eggnog-mapper |
-| dbCAN | https://github.com/linnabrown/run_dbcan |
-| RGI / CARD | https://github.com/arpcard/rgi |
-| antiSMASH | https://github.com/antismash/antismash |
-| BiG-SCAPE | https://github.com/medema-group/BiG-SCAPE |
-| DefenseFinder | https://github.com/mdmparis/defense-finder |
-| CRISPRCasTyper | https://github.com/Russel88/CRISPRCasTyper |
-| HGTector | https://github.com/qiyunzhu/HGTector |
-| IQ-TREE | https://github.com/iqtree/iqtree2 |
-| MAFFT | https://github.com/GSLBiotech/mafft |
-| ALERAX / ALE | https://github.com/maxemil/ALE |
+| 文件 | 一行代表什么 | 如何解读 |
+| --- | --- | --- |
+| `genome.feature.summary.tsv` | 一个匹配到 GenomeSPOT 预测的来源记录 | 18 列，包含 `accession`、物种名、质量、分类及预测的温度、盐度、pH 和氧耐受性。GTDB 和 CheckM2 的同名记录分别保留，缺失分类由 GTDB-Tk 补充。 |
+| `gene.annotation.summary.tsv` | 一个映射到保留 OG 的唯一 `seq_id` | `is_representative=yes` 表示该序列来自 `OG.fa`。同组其余成员共享代表蛋白的注释，缺失值用 `-` 表示。 |
 
-请以各工具官方文档给出的最新文献为准。
+生成逻辑分别见[基因组汇总脚本](bin/genome_summary.sh)和[基因注释汇总脚本](bin/gene_summary.sh)。
+
+若要按基因组关联两表，可取 `seq_id` 中第一个 `__` 之前的部分匹配 `accession`。先决定如何处理重复的 `accession`，以免连接后重复计数。
+
+### 性状图与祖先重建
+
+绘图使用相同的树梢顺序和 GTDB 分类背景色。绘图遇到重复的 `accession` 时默认取第一行，两个来源都匹配时优先取 GTDB 记录。
+
+- [基因组特征图](bin/plot_genome_features.R) 展示基因组大小（Mb）、完整度、GC 含量和编码密度。每列独立设置色阶。
+- [氧耐受性图](bin/plot_discrete_trait.R) 使用 `ape::ace()` 的等速率模型。匹配的树梢中须同时出现 `tolerant` 和 `not tolerant`。
+- [连续性状图](bin/plot_continuous_trait.R) 每次绘制一个 `--continuous_trait`。观测完整且有变化时优先使用 `phytools::fastAnc()`，有缺失值或缺少 `phytools` 时使用脚本内置的布朗运动模型。
+
+<details>
+<summary>可选的连续性状和单独重绘示例</summary>
+
+| 类别 | 可选列名 |
+| --- | --- |
+| 组成与质量 | `gc_percentage`（默认）、`genome_size`、`coding_density`、`checkm2_completeness`、`checkm2_contamination` |
+| 温度 | `temperature_optimum`、`temperature_min`、`temperature_max` |
+| 盐度 | `salinity_optimum`、`salinity_min`、`salinity_max` |
+| pH | `ph_optimum`、`ph_min`、`ph_max` |
+
+已有树和特征表时，可直接用 R 和 `ape`、`phytools` 重绘。独立脚本使用 `--trait` 指定连续变量。
+
+```bash
+base=results/FunEvoGenome
+Rscript bin/plot_continuous_trait.R \
+    --tree "$base/species_rooted.nwk" \
+    --data "$base/summary/genome.feature.summary.tsv" \
+    --level family --trait temperature_optimum \
+    --out "$base/figure/fig3_tree_temperature_optimum_family.pdf"
+```
+
+Nextflow 默认用 `quay.io/mahoon/toolkit:0.0.1` 运行两项汇总和绘图。
+
+</details>
+
+### OG 筛选与进化事件
+
+物种树基于 GTDB 标记基因比对重建，并以 GTDB 子树约束拓扑，流程采用参考子树根部较小一侧作为定根组。
+
+[OG 处理模块](modules/local/og_process.nf) 只保留至少出现在 **4 个基因组**中且每个基因组内都**不超过 10 个拷贝**的 OG。这两个阈值在模块中固定，同时影响第 4 和第 5 阶段。
+
+- `OGfilter/*.fa` 保留多序列比对。`OG.fa` 每组取一条去除比对空位的代表蛋白，抽样使用固定种子 `11`。
+- [IQ-TREE](modules/local/iqtree_og.nf) 跳过少于 4 条不同序列的比对，其余 OG 各请求 1,000 次超快速自举。只有匹配到 `.ufboot` 的 OG 才进入 [ALErax](modules/local/alerax.nf)。
+- ALErax 固定物种树，按最近共同祖先（LCA）设定家族起源。复制、转移和丢失是基于入选家族和模型推断的事件，统计时请注明 OG 筛选范围。
+
+## 常见问题
+
+**为什么没有生成三张图？**  
+三张图在同一任务中生成。请确认物种树是枝长有限且为正的有根二叉树，树梢 ID 与 `accession` 一致，氧耐受性有两种状态，且连续性状至少有两个有效观测。若只需表格，使用 `--plot_genome_features false`。
+
+**为什么某些样本缺失？**  
+检查 GTDB 代表文件是否存在，以及基因组、蛋白、GFF 和基因序列的文件名前缀是否一致。若看到 `No GenomeSPOT predictions to summarize`，优先核对单阶段输入的四个目录和扩展名。
+
+**任务失败后如何继续？**  
+查看启动目录的 `.nextflow.log`，再到报错指向的任务工作目录查看 `.command.sh`、`.command.err` 和 `.command.out`。修正后在相同启动目录重跑原命令并加 `-resume`。
+
+## 项目结构
+
+| 路径 | 用途 |
+| --- | --- |
+| [main.nf](main.nf) | 完整流程和五个单阶段入口 |
+| [subworkflows/local/](subworkflows/local/) | 各阶段的任务连接 |
+| [modules/local/](modules/local/) | 单个分析任务及其输入、输出和执行命令 |
+| [bin/](bin/) | 基因组筛选、OG 筛选、汇总和绘图脚本 |
+| [conf/](conf/) | 资源、容器和数据库挂载配置 |
+| [containers/](containers/) | 工具镜像定义和可选绘图配置 |
+| [assets/](assets/) | 纯 GTDB 分支使用的空报告和比对文件 |
+| [nextflow_schema.json](nextflow_schema.json) | 参数类型、默认值和说明 |
+
+## 反馈与引用
+
+提交 GitHub Issue 时，请提供运行阶段、Nextflow 和 Singularity 版本、去除敏感路径的命令以及首条相关错误。研究中使用本流程时，建议记录仓库提交版本、GTDB 发布版本、数据库版本和筛选参数，并引用实际使用的软件及数据库。
+
+

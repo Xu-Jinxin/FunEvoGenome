@@ -62,25 +62,53 @@
         "run_stage": {
             "type": "string"
         },
-        "clean_og": {
-            "type": "string"
+        "plot_level": {
+            "type": "string",
+            "default": "class"
         },
         "genome_dir": {
             "type": "string",
-            "default": "./PhyloFunctionLens/rep_genomes"
+            "default": "./FunEvoGenome/Genome_Prep/rep_genomes"
+        },
+        "proteins_dir": {
+            "type": "string",
+            "default": "./FunEvoGenome/Genome_Prep/pyrodigal/proteins"
+        },
+        "gff_dir": {
+            "type": "string",
+            "default": "./FunEvoGenome/Genome_Prep/pyrodigal/gff"
+        },
+        "genes_dir": {
+            "type": "string",
+            "default": "./FunEvoGenome/Genome_Prep/pyrodigal/genes"
+        },
+        "clean_og": {
+            "type": "string",
+            "default": "./FunEvoGenome/Genome_Prep/OG.fa"
+        },
+        "og_seq_map": {
+            "type": "string",
+            "default": "./FunEvoGenome/Genome_Prep/OG_seq_map.tsv"
         },
         "species_root_tree": {
             "type": "string",
-            "default": "./PhyloFunctionLens/species_rooted.nwk"
+            "default": "./FunEvoGenome/Genome_Prep/species_rooted.nwk"
         },
-        "proteins_dir": {
-            "type": "string"
+        "filtered_og_dir": {
+            "type": "string",
+            "default": "./FunEvoGenome/Genome_Prep/OGfilter"
         },
-        "gff_dir": {
-            "type": "string"
+        "gtdb_rep_genomes_file": {
+            "type": "string",
+            "default": "./FunEvoGenome/Genome_Prep/gtdb_rep_genomes/representative_genome.tsv"
         },
-        "genes_dir": {
-            "type": "string"
+        "checkm2_report_file": {
+            "type": "string",
+            "default": "./FunEvoGenome/Genome_Prep/checkm2/quality_report.tsv"
+        },
+        "genome_table": {
+            "type": "string",
+            "default": "./FunEvoGenome/summary/genome.feature.summary.tsv"
         },
         "checkm2_db": {
             "type": "string",

@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
 # Merge annotations from multiple sources onto OG-mapped sequences
-# Usage: merge_annotations.sh -m map.tsv --bakta OG.tsv --emapper anno.txt ... -o output.tsv
+# Run with --help for input formats.
 
 set -euo pipefail
 
 PROG=${0##*/}
-VERSION="2.0"
+VERSION="2.1"
 
 usage() {
     cat <<EOF
-Usage: $PROG -m MAP --bakta FILE --emapper FILE --merops FILE --vfdb FILE --card FILE --dbcan FILE -o OUT
+Usage: $PROG -m MAP [--representatives FASTA] --bakta FILE --emapper FILE --merops FILE --vfdb FILE --card FILE --dbcan FILE -o OUT
 
 Required:
-  -m, --map FILE       OG-to-sequence mapping (TSV: OG_id, seq_id)
+  -m, --map FILE       OG-to-sequence mapping (TSV, optional OG/SeqID header)
   --bakta FILE         Bakta annotation table
   --emapper FILE       eggNOG-mapper annotations
   --merops FILE        MEROPS DIAMOND results
@@ -22,6 +22,9 @@ Required:
   -o, --out FILE       Output file
 
 Options:
+  -r, --representatives FASTA
+                       Read representative IDs from OG.fa. Without this file,
+                       infer them from matched annotations (legacy behavior).
   -d, --debug          Enable debug mode
   -v, --version        Show version
   -h, --help           Show help
@@ -33,6 +36,7 @@ warn() { printf '[WARN] %s\n' "$*" >&2; }
 info() { printf '[INFO] %s\n' "$*" >&2; }
 
 MAP_FILE=""
+REP_FILE=""
 OUT=""
 DEBUG=0
 declare -A SRC=()
@@ -41,6 +45,7 @@ declare -A SRC=()
 while (( $# > 0 )); do
     case $1 in
         -m|--map)      [[ $# -ge 2 ]] || die "Missing value for $1"; MAP_FILE=$2; shift 2 ;;
+        -r|--representatives) [[ $# -ge 2 ]] || die "Missing value for $1"; REP_FILE=$2; shift 2 ;;
         -o|--out)      [[ $# -ge 2 ]] || die "Missing value for $1"; OUT=$2; shift 2 ;;
         --bakta)       [[ $# -ge 2 ]] || die "Missing value for $1"; SRC[Bakta]=$2; shift 2 ;;
         --emapper)     [[ $# -ge 2 ]] || die "Missing value for $1"; SRC[emapper]=$2; shift 2 ;;
@@ -59,6 +64,7 @@ done
 [[ -n $MAP_FILE ]] || die "Missing required: -m/--map"
 [[ -n $OUT ]] || die "Missing required: -o/--out"
 [[ -f $MAP_FILE ]] || die "Map file not found: $MAP_FILE"
+[[ -z $REP_FILE || -f $REP_FILE ]] || die "Representative FASTA not found: $REP_FILE"
 
 for lab in Bakta emapper MEROPS VFDB CARD dbCAN; do
     [[ -n ${SRC[$lab]:-} ]] || die "Missing required: --${lab,,}"
@@ -71,7 +77,7 @@ OUT_DIR=$(dirname "$OUT")
 [[ -f $OUT ]] && warn "Output file will be overwritten: $OUT"
 
 # Export for AWK
-export MAP_FILE OUT_FILE="$OUT" DEBUG
+export MAP_FILE REP_FILE OUT_FILE="$OUT" DEBUG
 export SRC_BAKTA=${SRC[Bakta]}
 export SRC_EMAPPER=${SRC[emapper]}
 export SRC_MEROPS=${SRC[MEROPS]}
@@ -116,6 +122,7 @@ BEGIN {
     # Read mapping file
     read_map(ENVIRON["MAP_FILE"])
     if (map_n == 0) { err("No valid rows in map file"); exit 1 }
+    if (ENVIRON["REP_FILE"] != "") read_representatives(ENVIRON["REP_FILE"])
     info("Map: " map_og_n " OGs, " map_n " sequences")
     if (map_dup > 0) warn("Map: " map_dup " duplicate sequences ignored")
     if (map_conf > 0) warn("Map: " map_conf " sequences with conflicting OG assignments")
@@ -230,13 +237,16 @@ function join_selected(lab, f, nf,    i, idx, out, v) {
 function read_map(path,    line, nf, f, i, og, seq) {
     while ((getline line < path) > 0) {
         sub(/\r$/, "", line)
-        if (is_blank(line)) continue
+        sub(/^\357\273\277/, "", line)
+        if (is_blank(line) || line ~ /^[ \t]*#/) continue
 
         nf = split(line, f, "\t")
         if (nf < 2) continue
 
         for (i = 1; i <= nf; i++) f[i] = clean_value(f[i])
         og = f[1]; seq = f[2]
+        # OG_PROCESS writes this header before the mapping records.
+        if (tolower(og) ~ /^(og|og_id)$/ && tolower(seq) ~ /^(seqid|seq_id|sequence_id)$/) continue
         if (og == MISSING || seq == MISSING) continue
 
         if (seq in seq2og) {
@@ -255,12 +265,39 @@ function read_map(path,    line, nf, f, i, og, seq) {
     close(path)
 }
 
+function read_representatives(path,    line, id, n, missing, og, represented, groups) {
+    while ((getline line < path) > 0) {
+        sub(/\r$/, "", line)
+        if (line !~ /^>/) continue
+        sub(/^>[ \t]*/, "", line)
+        id = line
+        sub(/[ \t].*$/, "", id)
+        if (id == "") continue
+        if (!(id in seq2og)) {
+            missing++
+            continue
+        }
+        if (id in rep) continue
+        rep[id] = 1
+        n++
+        og = seq2og[id]
+        if (!(og in represented)) groups++
+        represented[og]++
+    }
+    close(path)
+    if (n == 0) { err("Representative FASTA has no IDs present in the map"); exit 1 }
+    info("Representative FASTA: " n " mapped IDs in " groups " OGs")
+    if (missing > 0) warn("Representative FASTA: " missing " IDs not found in map")
+    if (groups != map_og_n) warn("Map: " (map_og_n - groups) " OGs without a representative in FASTA")
+    if (n > groups) warn("Representative FASTA: multiple representatives in at least one OG")
+}
+
 # === Record Assignment ===
 function assign_record(lab, key, val,    og, ak) {
     if (!(key in seq2og)) { src_unmapped[lab]++; return }
 
     og = seq2og[key]
-    rep[key] = 1
+    if (ENVIRON["REP_FILE"] == "") rep[key] = 1
     ak = lab SUBSEP og
 
     if (!(ak in ann)) {
@@ -278,14 +315,22 @@ function process_simple(lab, f, nf,    key, k) {
 }
 
 # === Source Readers ===
-function read_bakta(path, lab,    line, nf, f, i, header) {
+function read_bakta(path, lab,    line, nf, f, i, header, comment, has_column) {
     header = 0
     while ((getline line < path) > 0) {
         sub(/\r$/, "", line)
-        if (is_blank(line) || line ~ /^#/) continue
+        if (is_blank(line)) continue
 
+        # Protein and genome tables can have different first column names.
+        comment = sub(/^#+[ \t]*/, "", line)
+        if (header && comment) continue
         nf = split(line, f, "\t")
         if (!header) {
+            has_column = 0
+            for (i = 2; i <= nf; i++)
+                if (clean_name(f[i]) ~ /^(Gene|Product)$/) has_column = 1
+            if (!has_column && comment) continue
+            if (!has_column) { err("Bakta: expected a TSV header with Gene or Product"); exit 1 }
             header = 1
             build_columns(lab, f, 2, nf)
             select_columns(lab)

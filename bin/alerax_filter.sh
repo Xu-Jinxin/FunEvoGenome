@@ -20,6 +20,6 @@ END {
         for (i=2; i<=maxNF; i++) printf ", %s", s[key SUBSEP i]
         printf "\n"
     }
-}' alerax/reconciliations/summaries/OG*_meanSpeciesEventCounts.txt \
+}' summaries/OG*_meanSpeciesEventCounts.txt \
   | { IFS= read -r h; printf "%s\n" "$h"; LC_ALL=C sort; } \
-  > ALL_meanSpeciesEventCounts_filtered_sum.txt
+  > totalSpeciesEventCounts_filter_0.3.txt

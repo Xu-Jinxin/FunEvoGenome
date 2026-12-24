@@ -6,10 +6,7 @@
 #   Step 4: GTDB-Tk summary filtered by genome.list
 #   Step 5: vertical merge metadata+CheckM2 into an 8-col table (in workdir)
 #   Step 6: join genomespot predictions -> 18-col output
-#           gtdb_taxonomy: mutually exclusive merge
-#             - genome from GTDB metadata -> metadata_r232 col 20
-#             - genome only in CheckM2    -> gtdbtk summary "classification"
-#             - neither                   -> NA
+#           Each source keeps its own rows. Missing taxonomy is filled from GTDB-Tk.
 set -euo pipefail
 shopt -s nullglob
 
@@ -21,13 +18,12 @@ Options:
   -g genomespot_dir   dir with *.predictions.tsv
                       (default: FunEvoGenome/genomespot)
   -m gtdb_metadata    GTDB metadata_r232.tsv
-                      (default: /share/data01/project/xujinxin/database/gtdb_r232/auxillary_files/metadata_r232.tsv)
+                      (default: $gtdb_metadata)
   -c checkm2_report   CheckM2 quality_report.tsv
                       (default: FunEvoGenome/checkm2/quality_report.tsv)
-  -t gtdbtk_summary   GTDB-Tk summary.tsv
-                      (default: FunEvoGenome/gtdbtk/gtdbtk.ar53.summary.tsv)
-  -o out_tsv          final 18-column output
-                      (default: genome.feature.summary.tsv)
+  -t gtdbtk_summary   GTDB-Tk summary.tsv or directory containing summary files
+                      (default: FunEvoGenome/gtdbtk, searched for *.summary.tsv)
+  -o out_tsv          genome feature summary table
   -h                  show this help
 EOF
 }
@@ -37,7 +33,7 @@ die() { echo "Error: $*" >&2; exit 1; }
 genomespot_dir=FunEvoGenome/genomespot
 gtdb_metadata=/share/data01/project/xujinxin/database/gtdb_r232/auxillary_files/metadata_r232.tsv
 checkm2_report=FunEvoGenome/checkm2/quality_report.tsv
-gtdbtk_summary=FunEvoGenome/gtdbtk/gtdbtk.ar53.summary.tsv
+gtdbtk_summary=FunEvoGenome/gtdbtk
 out_tsv=genome.feature.summary.tsv
 
 while getopts ":g:m:c:t:o:h" opt; do
@@ -56,9 +52,15 @@ shift $((OPTIND - 1))
 [[ $# -eq 0 ]] || die "unexpected argument: $1 (try -h)"
 
 [[ -d "$genomespot_dir" ]] || die "directory not found: $genomespot_dir"
-[[ -f "$gtdb_metadata"  ]] || die "file not found: $gtdb_metadata"
+[[ -f "$gtdb_metadata" && -s "$gtdb_metadata" ]] || die "missing or empty file: $gtdb_metadata"
 [[ -f "$checkm2_report" ]] || die "file not found: $checkm2_report"
-[[ -f "$gtdbtk_summary" ]] || die "file not found: $gtdbtk_summary"
+if [[ -d "$gtdbtk_summary" ]]; then
+    gtdbtk_files=("$gtdbtk_summary"/*.summary.tsv)
+    (( ${#gtdbtk_files[@]} > 0 )) || die "no *.summary.tsv in $gtdbtk_summary"
+else
+    [[ -f "$gtdbtk_summary" ]] || die "file not found: $gtdbtk_summary"
+    gtdbtk_files=("$gtdbtk_summary")
+fi
 
 files=("$genomespot_dir"/*.predictions.tsv)
 (( ${#files[@]} > 0 )) || die "no *.predictions.tsv in $genomespot_dir"
@@ -70,7 +72,7 @@ trap 'rm -rf "$workdir"' EXIT
 list="$workdir/genome.list"
 > "$list"
 for f in "${files[@]}"; do
-    b=$(basename "$f")
+    b=${f##*/}
     printf '%s\n' "${b%.predictions.tsv}" >> "$list"
 done
 sort -u "$list" -o "$list"
@@ -87,11 +89,20 @@ echo "[2/6] GTDB matched: $(( $(wc -l < "$gtdb_tsv") - 1 )) rows"
 
 # ---------- 3) CheckM2 (filtered, + NA placeholder for gtdb_taxonomy) ----------
 ck_tsv="$workdir/checkm2_matched.tsv"
-awk -F'\t' 'BEGIN{OFS="\t"}
+awk -F'\t' '
+    BEGIN {
+        OFS="\t"
+        print "accession","ncbi_organism_name","checkm2_completeness","checkm2_contamination","coding_density","gc_percentage","genome_size","gtdb_taxonomy"
+    }
     NR==FNR {a[$1]=1; next}
     FNR==1  {
+        sub(/\r$/, "")
         for(i=1;i<=NF;i++) h[$i]=i
-        print "accession","ncbi_organism_name","checkm2_completeness","checkm2_contamination","coding_density","gc_percentage","genome_size","gtdb_taxonomy"
+        if (!("Name" in h && "Completeness" in h && "Contamination" in h &&
+              "Coding_Density" in h && "GC_Content" in h && "Genome_Size" in h)) {
+            print "Invalid CheckM2 header in " FILENAME > "/dev/stderr"
+            exit 1
+        }
         next
     }
     {
@@ -104,21 +115,28 @@ echo "[3/6] CheckM2 matched: $(( $(wc -l < "$ck_tsv") - 1 )) rows"
 
 # ---------- 4) GTDB-Tk summary (filtered) ----------
 gtdbtk_tsv="$workdir/gtdbtk_matched.tsv"
-awk -F'\t' 'BEGIN{OFS="\t"}
+awk -F'\t' 'BEGIN{OFS="\t"; print "accession","gtdbtk_taxonomy"}
     NR==FNR {a[$1]=1; next}
+    {sub(/\r$/, "")}
     FNR==1  {
+        delete h
         for(i=1;i<=NF;i++) h[$i]=i
-        print "accession","gtdbtk_taxonomy"
+        if (!("user_genome" in h && "classification" in h)) {
+            print "Invalid GTDB-Tk header in " FILENAME > "/dev/stderr"
+            exit 1
+        }
         next
     }
     {
         n=$h["user_genome"]; sub(/.*\//,"",n)
         if(n in a) print n, $h["classification"]
     }
-' "$list" "$gtdbtk_summary" > "$gtdbtk_tsv"
+' "$list" "${gtdbtk_files[@]}" > "$gtdbtk_tsv"
 echo "[4/6] GTDB-Tk matched: $(( $(wc -l < "$gtdbtk_tsv") - 1 )) rows"
 
 # ---------- 5) vertical merge (single header, 8 columns) ----------
+# Keep metadata and CheckM2 records as separate source rows. An accession
+# present in both inputs intentionally appears twice in the merged table.
 merged_tsv="$workdir/merged.tsv"
 {
     head -n 1 "$gtdb_tsv"
@@ -128,16 +146,11 @@ merged_tsv="$workdir/merged.tsv"
 echo "[5/6] merged 8-column table: $(( $(wc -l < "$merged_tsv") - 1 )) rows"
 
 # ---------- 6) join genomespot predictions -> final 18-column output ----------
-npred=${#files[@]}
-nfiles=$(( npred + 2 ))   # N predictions + 1 gtdbtk table + 1 merged table
-
-awk -F'\t' -v OFS='\t' -v npred="$npred" -v nfiles="$nfiles" '
+awk -F'\t' -v OFS='\t' '
     function na(x) { return x == "" ? "NA" : x }
 
-    FNR == 1 { fileidx++ }
-
     # ---- genomespot predictions (target value error units is_novel warning) ----
-    fileidx <= npred {
+    source == "predictions" {
         if (FNR == 1) {
             genome = FILENAME
             sub(/.*\//, "", genome)
@@ -160,8 +173,8 @@ awk -F'\t' -v OFS='\t' -v npred="$npred" -v nfiles="$nfiles" '
         next
     }
 
-    # ---- gtdbtk (taxonomy for genomes NOT in GTDB metadata) ----
-    fileidx == nfiles - 1 {
+    # ---- gtdbtk (fallback for rows with missing taxonomy) ----
+    source == "taxonomy" {
         if (FNR == 1) next
         gt[$1] = $2
         next
@@ -180,8 +193,7 @@ awk -F'\t' -v OFS='\t' -v npred="$npred" -v nfiles="$nfiles" '
         acc = $1
         used[acc] = 1
 
-        # 互斥合并：metadata 行本来就带 taxonomy；
-        # CheckM2 行占位为 NA（即该基因组不在 metadata 中），用 gtdbtk classification 补上。
+        # 每条记录独立补齐分类，保留两个来源中同名的 accession。
         tax = $8
         if (tax == "" || tax == "NA") tax = na(gt[acc])
 
@@ -204,6 +216,6 @@ awk -F'\t' -v OFS='\t' -v npred="$npred" -v nfiles="$nfiles" '
             if (!(g in used))
                 printf "Note: %s not found in merged table, skipped\n", g > "/dev/stderr"
     }
-' "${files[@]}" "$gtdbtk_tsv" "$merged_tsv" > "$out_tsv"
+' source=predictions "${files[@]}" source=taxonomy "$gtdbtk_tsv" source=metadata "$merged_tsv" > "$out_tsv"
 
 echo "[6/6] final output: $out_tsv ($(( $(wc -l < "$out_tsv") - 1 )) data rows, 18 columns)"
