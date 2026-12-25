@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
-# Merge annotations from multiple sources onto OG-mapped sequences
+# Merge annotations from multiple sources, including Baktfold, onto OG-mapped sequences
 # Run with --help for input formats.
 
 set -euo pipefail
 
 PROG=${0##*/}
-VERSION="2.1"
+VERSION="2.2"
 
 usage() {
     cat <<EOF
-Usage: $PROG -m MAP [--representatives FASTA] --bakta FILE --emapper FILE --merops FILE --vfdb FILE --card FILE --dbcan FILE -o OUT
+Usage: $PROG -m MAP [--representatives FASTA] --bakta FILE [--baktfold FILE] --emapper FILE --merops FILE --vfdb FILE --card FILE --dbcan FILE -o OUT
 
 Required:
   -m, --map FILE       OG-to-sequence mapping (TSV, optional OG/SeqID header)
@@ -22,6 +22,7 @@ Required:
   -o, --out FILE       Output file
 
 Options:
+  --baktfold FILE      Baktfold TSV (default: ./baktfold.tsv)
   -r, --representatives FASTA
                        Read representative IDs from OG.fa. Without this file,
                        infer them from matched annotations (legacy behavior).
@@ -38,6 +39,7 @@ info() { printf '[INFO] %s\n' "$*" >&2; }
 MAP_FILE=""
 REP_FILE=""
 OUT=""
+BAKTFOLD_FILE="baktfold.tsv"
 DEBUG=0
 declare -A SRC=()
 
@@ -48,6 +50,7 @@ while (( $# > 0 )); do
         -r|--representatives) [[ $# -ge 2 ]] || die "Missing value for $1"; REP_FILE=$2; shift 2 ;;
         -o|--out)      [[ $# -ge 2 ]] || die "Missing value for $1"; OUT=$2; shift 2 ;;
         --bakta)       [[ $# -ge 2 ]] || die "Missing value for $1"; SRC[Bakta]=$2; shift 2 ;;
+        --baktfold)    [[ $# -ge 2 ]] || die "Missing value for $1"; BAKTFOLD_FILE=$2; shift 2 ;;
         --emapper)     [[ $# -ge 2 ]] || die "Missing value for $1"; SRC[emapper]=$2; shift 2 ;;
         --merops)      [[ $# -ge 2 ]] || die "Missing value for $1"; SRC[MEROPS]=$2; shift 2 ;;
         --vfdb)        [[ $# -ge 2 ]] || die "Missing value for $1"; SRC[VFDB]=$2; shift 2 ;;
@@ -65,6 +68,7 @@ done
 [[ -n $OUT ]] || die "Missing required: -o/--out"
 [[ -f $MAP_FILE ]] || die "Map file not found: $MAP_FILE"
 [[ -z $REP_FILE || -f $REP_FILE ]] || die "Representative FASTA not found: $REP_FILE"
+[[ -f $BAKTFOLD_FILE ]] || die "Baktfold file not found: $BAKTFOLD_FILE"
 
 for lab in Bakta emapper MEROPS VFDB CARD dbCAN; do
     [[ -n ${SRC[$lab]:-} ]] || die "Missing required: --${lab,,}"
@@ -79,6 +83,7 @@ OUT_DIR=$(dirname "$OUT")
 # Export for AWK
 export MAP_FILE REP_FILE OUT_FILE="$OUT" DEBUG
 export SRC_BAKTA=${SRC[Bakta]}
+export SRC_BAKTFOLD="$BAKTFOLD_FILE"
 export SRC_EMAPPER=${SRC[emapper]}
 export SRC_MEROPS=${SRC[MEROPS]}
 export SRC_VFDB=${SRC[VFDB]}
@@ -97,6 +102,7 @@ BEGIN {
 
     # Define columns to extract from each source
     COMPACT["Bakta"] = "Gene Product"
+    COMPACT["Baktfold"] = "Product Swissprot PDB CATH"
     COMPACT["emapper"] = "COG_category Preferred_name GOs EC KEGG_ko KEGG_Pathway KEGG_Module KEGG_Reaction KEGG_rclass BRITE KEGG_TC CAZy BiGG_Reaction PFAMs"
     COMPACT["MEROPS"] = "hit"
     COMPACT["VFDB"] = "hit"
@@ -111,8 +117,8 @@ BEGIN {
     map_n = map_og_n = map_dup = map_conf = bakta_n = 0
 
     # Setup source paths
-    split("Bakta emapper MEROPS VFDB CARD dbCAN", ORDER, " ")
-    nsrc = 6
+    split("Bakta Baktfold emapper MEROPS VFDB CARD dbCAN", ORDER, " ")
+    nsrc = 7
     for (i = 1; i <= nsrc; i++) {
         lab = ORDER[i]
         SRCS[i] = lab
@@ -133,6 +139,7 @@ BEGIN {
         info("Processing " lab "...")
 
         if (lab == "Bakta")        read_bakta(SPATH[lab], lab)
+        else if (lab == "Baktfold") read_baktfold(SPATH[lab], lab)
         else if (lab == "emapper") read_emapper(SPATH[lab], lab)
         else if (lab == "MEROPS" || lab == "VFDB") read_diamond(SPATH[lab], lab)
         else if (lab == "CARD")    read_card(SPATH[lab], lab)
@@ -343,6 +350,32 @@ function read_bakta(path, lab,    line, nf, f, i, header, comment, has_column) {
     }
     close(path)
     if (!header) { err("Bakta: no header found"); exit 1 }
+}
+
+function read_baktfold(path, lab,    line, nf, f, i, header) {
+    header = 0
+    while ((getline line < path) > 0) {
+        sub(/\r$/, "", line)
+        sub(/^\357\273\277/, "", line)
+        if (is_blank(line) || line ~ /^[ \t]*#/) continue
+
+        nf = split(line, f, "\t")
+        if (!header) {
+            if (nf < 2 || clean_name(f[1]) != "ID") {
+                err("Baktfold: expected a TSV header beginning with ID")
+                exit 1
+            }
+            header = 1
+            build_columns(lab, f, 2, nf)
+            select_columns(lab)
+            continue
+        }
+
+        for (i = 1; i <= nf; i++) f[i] = clean_value(f[i])
+        process_simple(lab, f, nf)
+    }
+    close(path)
+    if (!header) { err("Baktfold: no TSV header found"); exit 1 }
 }
 
 function read_emapper(path, lab,    line, nf, f, i, header, h) {
