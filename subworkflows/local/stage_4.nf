@@ -31,6 +31,7 @@ workflow stage_4 {
         VF.out.vfdb_tsv,
         CARD.out.card,
         CAZYME.out.overview,
+        BAKTFOLD.out.baktfold_tsv
     )
 
     emit:

@@ -14,6 +14,7 @@ process GENE_SUMMARY {
     path vfdb
     path card
     path dbcan
+    path baktfold
 
     output:
     path 'gene.annotation.summary.tsv', emit: table
@@ -29,6 +30,7 @@ process GENE_SUMMARY {
         --vfdb "${vfdb}" \\
         --card "${card}" \\
         --dbcan "${dbcan}" \\
+        --baktfold "${baktfold}" \\
         --out gene.annotation.summary.tsv
     """
 

@@ -197,7 +197,7 @@ nextflow -c site.config run main.nf -profile local,singularity \
 nextflow -c site.config run main.nf -profile local,singularity \
     -params-file databases.yml \
     --taxon p__Halobacteriota --level family --outdir results_mixed \
-    --input /path/to/genomes 
+    --input /path/to/genomes --continuous_trait temperature_optimum
 ```
 
 在 Slurm 集群上，将 `-profile local,singularity` 改为 `-profile slurm,singularity`，并在 `site.config` 中指定分区。Nextflow 用单短横线传递运行选项，用双短横线传递流程参数。完整参数列表见 [nextflow_schema.json](nextflow_schema.json)。
@@ -234,8 +234,7 @@ nextflow -c site.config run main.nf -profile local,singularity \
 nextflow -c site.config run main.nf -profile local,singularity \
     -params-file databases.yml \
     --run_stage stage4 --taxon p__Halobacteriota --level family --outdir annotations \
-    --clean_og results/FunEvoGenome/Genome_Prep/OG.fa \
-    --og_seq_map results/FunEvoGenome/Genome_Prep/OG_seq_map.tsv
+    --clean_og results/FunEvoGenome/Genome_Prep/OG.fa
 ```
 
 默认读取与 `OG.fa` 同目录的 `OG_seq_map.tsv`。映射表放在其他位置时用 `--og_seq_map` 指定。表头为 `OG` 和 `SeqID`，两列以制表符分隔，代表蛋白的 FASTA ID 应与 `SeqID` 一致。
