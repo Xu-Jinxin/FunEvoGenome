@@ -234,7 +234,8 @@ nextflow -c site.config run main.nf -profile local,singularity \
 nextflow -c site.config run main.nf -profile local,singularity \
     -params-file databases.yml \
     --run_stage stage4 --taxon p__Halobacteriota --level family --outdir annotations \
-    --clean_og results/FunEvoGenome/Genome_Prep/OG.fa
+    --clean_og results/FunEvoGenome/Genome_Prep/OG.fa \
+    --og_seq_map results/FunEvoGenome/Genome_Prep/OG_seq_map.tsv
 ```
 
 默认读取与 `OG.fa` 同目录的 `OG_seq_map.tsv`。映射表放在其他位置时用 `--og_seq_map` 指定。表头为 `OG` 和 `SeqID`，两列以制表符分隔，代表蛋白的 FASTA ID 应与 `SeqID` 一致。
